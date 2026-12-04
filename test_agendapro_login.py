@@ -91,24 +91,65 @@ def scoped_cookies(session, cookies):
         )
 
 
-def endpoints(day):
-    iso, dmy = day.isoformat(), day.strftime("%d-%m-%Y")
-    sales = (
+def sales_url(day, locations):
+    iso = day.isoformat()
+    return (
         "https://agendapro.com/api/views/admin/v2/sales/sale"
         f"?per_page=100&page=1&end_date={iso}T23:59:59-03:00"
         f"&start_date={iso}T00:00:00-03:00"
-    )
+    ) + "&" + "&".join(f"location_id[]={loc}" for loc in locations)
+
+
+def endpoints(day):
+    dmy = day.strftime("%d-%m-%Y")
     return [
         ("pagos_control", (
             "https://agendapro.com/api/views/admin/v1/payments"
             f"?from={dmy}&to={dmy}&per_page=1"
             "&location_ids=" + ",".join(map(str, LOCATIONS)) + "&page=1"
         )),
-        ("ventas_todos_los_locales", sales + "&" + "&".join(
-            f"location_id[]={loc}" for loc in LOCATIONS
-        )),
-        ("ventas_solo_saavedra", sales + "&location_id[]=352403"),
+        ("ventas_todos_los_locales", sales_url(day, LOCATIONS)),
+        ("ventas_solo_saavedra", sales_url(day, [352403])),
     ]
+
+
+def probe_locations(day, probe, results):
+    """Probar una pagina por local, con la misma consulta y autenticacion originales."""
+    rows = []
+    for location_id in LOCATIONS:
+        cached = next((r for r in results if (
+            location_id == 352403 and r["prueba"] == "igual_al_importador"
+            and r["consulta"] == "ventas_solo_saavedra"
+        )), None)
+        base = {"prueba": "local_por_local", "consulta": "ventas_local",
+                "local_agendapro_id": location_id}
+        if cached is not None:
+            row = {**cached, **base, "reutiliza_prueba_anterior": True}
+        else:
+            try:
+                row = {**base, **probe(sales_url(day, [location_id]))}
+            except Exception as exc:
+                row = {**base, "error_tipo": type(exc).__name__}
+        rows.append(row)
+        results.append(row)
+        emit(row)
+    accepted = [r["local_agendapro_id"] for r in rows if r.get("http") == 200]
+    rejected = [r["local_agendapro_id"] for r in rows if r.get("http") == 403]
+    other = [r["local_agendapro_id"] for r in rows if r.get("http") not in (200, 403)]
+    emit({"resumen_por_local": True, "locales_http200": accepted,
+          "locales_http403": rejected, "locales_con_otro_error": other})
+    # Si todos funcionan solos, probar dos; si algunos fallan, probar el grupo
+    # completo de los que respondieron bien, para verificar el alcance del filtro.
+    group = accepted[:2] if len(accepted) == len(LOCATIONS) else accepted
+    if len(group) >= 2:
+        base = {"prueba": "grupo_de_locales_con_http200", "consulta": "ventas_grupo",
+                "locales_agendapro_ids": group}
+        try:
+            row = {**base, **probe(sales_url(day, group))}
+        except Exception as exc:
+            row = {**base, "error_tipo": type(exc).__name__}
+        results.append(row)
+        emit(row)
 
 
 def observations(results):
@@ -130,6 +171,17 @@ def observations(results):
                 f"{method}: Saavedra responde 200 y el filtro multilocal 403; "
                 "revisar el alcance por local y el filtro antes de modificar autenticacion."
             )
+    individual = [r for r in results if r["prueba"] == "local_por_local"]
+    if individual:
+        rejected = [r["local_agendapro_id"] for r in individual if r.get("http") == 403]
+        if rejected:
+            notes.append("Locales que rechazan la consulta individual con HTTP403: "
+                         + ", ".join(map(str, rejected)) + ".")
+        elif len(individual) == len(LOCATIONS) and all(r.get("http") == 200 for r in individual):
+            notes.append("Todos los locales responden 200 individualmente; "
+                         "el rechazo aparece al agrupar los filtros de locales.")
+        else:
+            notes.append("Hay pruebas por local sin completar; revisar los errores registrados.")
     if not notes:
         notes.append("No se identifico una alternativa exitosa; el motivo del rechazo sigue pendiente.")
     return notes
@@ -142,7 +194,8 @@ def main():
         emit({"diagnostico": "Faltan las variables de acceso usadas por el workflow."})
         return 1
     day = datetime.now(ARG_TZ).date()
-    emit({"diagnostico": "AgendaPro solo lectura v1", "fecha_argentina": day.isoformat()})
+    emit({"diagnostico": "AgendaPro solo lectura v2: alcance por local",
+          "fecha_argentina": day.isoformat()})
     results = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
@@ -199,6 +252,9 @@ def main():
                                    "error_tipo": type(exc).__name__}
                         results.append(row)
                         emit(row)
+                if any(r["consulta"] == "ventas_todos_los_locales" and r.get("http") == 403
+                       for r in results):
+                    probe_locations(day, probes[0][1], results)
             emit({"diagnostico_completado": True, "observaciones": observations(results),
                   "ventas_importadas": False, "supabase_consultado": False})
             return 0

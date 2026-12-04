@@ -26,12 +26,10 @@ HTTP = requests.Session()
 
 LOCATIONS = [
     311450,
-    441684,
     438946,
     433116,
     297091,
     433118,
-    355874,
     182223,
     352403,
     352405,
@@ -39,7 +37,6 @@ LOCATIONS = [
     25626,
     80886,
     106380,
-    297090,
     531550
 ]
 
@@ -1477,20 +1474,20 @@ def run_window(cookie_header, start_day, end_day, sync_run_id):
 def expense_decimal(value):
     from decimal import ROUND_HALF_UP
     if value is None or isinstance(value, bool):
-        raise ValueError("Un gasto no tiene importe válido")
+        raise ValueError("Un gasto no tiene importe vÃ¡lido")
     try:
         amount = Decimal(str(value))
     except InvalidOperation as exc:
-        raise ValueError("Importe de gasto inválido") from exc
+        raise ValueError("Importe de gasto invÃ¡lido") from exc
     if not amount.is_finite() or abs(amount) >= Decimal("10000000000000000"):
         raise ValueError("Importe de gasto fuera de rango")
     return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def expense_day(value):
-    # AgendaPro entrega el día de caja: conservarlo, sin usar fecha de cobro.
+    # AgendaPro entrega el dÃ­a de caja: conservarlo, sin usar fecha de cobro.
     if not isinstance(value, str):
-        raise ValueError("Un gasto no tiene fecha de caja válida")
+        raise ValueError("Un gasto no tiene fecha de caja vÃ¡lida")
     try:
         return datetime.strptime(value[:10], "%Y-%m-%d").date()
     except ValueError:
@@ -1503,10 +1500,10 @@ def expense_integer(value, required=False):
             raise ValueError("Un gasto no tiene identificador")
         return None
     if isinstance(value, bool):
-        raise ValueError("Identificador de gasto inválido")
+        raise ValueError("Identificador de gasto invÃ¡lido")
     number = Decimal(str(value))
     if not number.is_finite() or number != number.to_integral_value():
-        raise ValueError("Identificador de gasto inválido")
+        raise ValueError("Identificador de gasto invÃ¡lido")
     result = int(number)
     if result == 0 and not required:
         return None
@@ -1537,16 +1534,16 @@ def fetch_agendapro_expenses(cookie_header, start_day, end_day):
             raise RuntimeError("AgendaPro gastos: respuesta incompleta; no se conciliaron datos")
         raw_pages = payload.get("page_number")
         # En este endpoint page_number es el total usado por el conector Qlik.
-        # Si cambia el contrato, abortar antes de modificar la instantánea.
+        # Si cambia el contrato, abortar antes de modificar la instantÃ¡nea.
         try:
             pages = int(raw_pages)
         except (TypeError, ValueError) as exc:
-            raise RuntimeError("AgendaPro gastos: falta page_number válido") from exc
+            raise RuntimeError("AgendaPro gastos: falta page_number vÃ¡lido") from exc
         if str(raw_pages) != str(pages) or not 0 <= pages <= 1000:
-            raise RuntimeError("AgendaPro gastos: paginación inválida")
+            raise RuntimeError("AgendaPro gastos: paginaciÃ³n invÃ¡lida")
         pages = max(1, pages)
         if total_pages is not None and pages != total_pages:
-            raise RuntimeError("AgendaPro gastos: cambió la paginación durante la lectura; reintentar")
+            raise RuntimeError("AgendaPro gastos: cambiÃ³ la paginaciÃ³n durante la lectura; reintentar")
         total_pages = pages
         for location in payload.get("locations") or []:
             if isinstance(location, dict):
@@ -1555,14 +1552,14 @@ def fetch_agendapro_expenses(cookie_header, start_day, end_day):
                     source_names[location_id] = str(location.get("name") or "")
         for raw in payload["sales_cash_expenses"]:
             if not isinstance(raw, dict):
-                raise RuntimeError("AgendaPro gastos: fila inválida")
+                raise RuntimeError("AgendaPro gastos: fila invÃ¡lida")
             expense_id = expense_integer(raw.get("id"), required=True)
             location_id = expense_integer(raw.get("location_id"), required=True)
             day = expense_day(raw.get("date"))
             if location_id not in LOCATIONS or not start_day <= day <= end_day:
                 raise RuntimeError("AgendaPro gastos: fila fuera del alcance solicitado; no se conciliaron datos")
             code = str(raw.get("number") if raw.get("number") is not None else "").strip()
-            # Los códigos son texto: no inventar una categoría para valores vacíos.
+            # Los cÃ³digos son texto: no inventar una categorÃ­a para valores vacÃ­os.
             if code.endswith(".0") and code[:-2].isdigit():
                 code = code[:-2]
             if code.isdigit():
@@ -1605,8 +1602,8 @@ def sync_agendapro_expenses(cookie_header, start_day, end_day, sync_run_id):
             raise ValueError("EXPENSE_ROLLING_DAYS debe estar entre 1 y 62")
         start_day = end_day - timedelta(days=days - 1)
     rows, pages, locations = fetch_agendapro_expenses(cookie_header, start_day, end_day)
-    # Una transacción SQL aplica todas las páginas, incluso un rango vacío.
-    # Nunca usar min/max de las filas: quedarían gastos eliminados en los bordes.
+    # Una transacciÃ³n SQL aplica todas las pÃ¡ginas, incluso un rango vacÃ­o.
+    # Nunca usar min/max de las filas: quedarÃ­an gastos eliminados en los bordes.
     result = supabase_rpc("niki_importar_gastos_agendapro", {
         "p_desde": start_day.isoformat(),
         "p_hasta": end_day.isoformat(),
@@ -1616,12 +1613,12 @@ def sync_agendapro_expenses(cookie_header, start_day, end_day, sync_run_id):
         "p_pages": pages,
         "p_locations": locations,
     }, timeout=180)
-    log(f"Gastos AgendaPro: {len(rows)} registros, {pages} páginas; {start_day} a {end_day}")
+    log(f"Gastos AgendaPro: {len(rows)} registros, {pages} pÃ¡ginas; {start_day} a {end_day}")
     return {"enabled": True, "from": start_day.isoformat(), "to": end_day.isoformat(), "rows": len(rows), "pages": pages, "result": result}
 
 
 def capture_booking_time_schema(payments):
-    """Diagnóstico acotado: estructura y tiempos; nunca copiar el booking entero."""
+    """DiagnÃ³stico acotado: estructura y tiempos; nunca copiar el booking entero."""
     from pathlib import Path
     import re
     path = Path("agendapro_booking_schema.json")
@@ -1675,7 +1672,7 @@ def capture_booking_time_schema(payments):
 
 
 def run_agendapro_expenses_only(start_day, end_day):
-    """Carga rangos históricos de gastos sin entrar al circuito de ventas."""
+    """Carga rangos histÃ³ricos de gastos sin entrar al circuito de ventas."""
     started = time.time()
     cookie_header = login_agendapro()
     current_day = start_day
@@ -1928,3 +1925,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

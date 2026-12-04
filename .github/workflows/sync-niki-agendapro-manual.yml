@@ -25,10 +25,8 @@ on:
         type: string
 
   schedule:
-    # Sólo datos de hoy: cada hora, de 10:00 a 22:00 de Argentina (inclusive)
-    - cron: "0 10-22 * * *"
-      timezone: "America/Argentina/Buenos_Aires"
-
+    # La recarga de hoy se dispara desde Supabase Cron mediante workflow_dispatch.
+    # Se conserva la reconciliación nocturna y todos los modos manuales.
     # Reconciliación nocturna: últimos 10 días
     - cron: "30 3 * * *"
       timezone: "America/Argentina/Buenos_Aires"
